@@ -211,4 +211,38 @@ test('SpeechTranscriptTracker prevents double-triggers while recovering from shr
     5400
   );
   assert.deepEqual(res.alternatives, ['جا']);
+
+  // 7. Same-letter consecutive vowel change ("با" -> "بي") must NOT be blocked
+  tracker.reset();
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'با', confidence: 0 }] }],
+    0,
+    6000
+  );
+  assert.deepEqual(res.alternatives, ['با']);
+  tracker.markConsumed(6000, 200);
+
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'بي', confidence: 0 }] }],
+    0,
+    6400
+  );
+  assert.deepEqual(res.alternatives, ['بي']);
+
+  // 8. Concatenated single-token syllables ("تا" -> "تاسا") must emit "سا"
+  tracker.reset();
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'تا', confidence: 0 }] }],
+    0,
+    7000
+  );
+  assert.deepEqual(res.alternatives, ['تا']);
+  tracker.markConsumed(7000, 200);
+
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'تاسا', confidence: 0 }] }],
+    0,
+    7400
+  );
+  assert.deepEqual(res.alternatives, ['سا']);
 });

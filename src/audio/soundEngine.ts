@@ -37,23 +37,23 @@ class SoundEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // Warm rhythmic bass thump on downbeat, crisp wood-tick on sub-beat
+    // Gentle low-frequency pulse so device speakers do not trip microphone VAD
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = isDownbeat ? 'sine' : 'triangle';
-    const startFreq = isDownbeat ? 135 : 520;
-    const endFreq = isDownbeat ? 58 : 260;
+    osc.type = 'sine';
+    const startFreq = isDownbeat ? 115 : 220;
+    const endFreq = isDownbeat ? 55 : 130;
 
     osc.frequency.setValueAtTime(startFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.075);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.06);
 
-    gain.gain.setValueAtTime(isDownbeat ? 0.16 : 0.08, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    gain.gain.setValueAtTime(isDownbeat ? 0.055 : 0.025, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.095);
+    osc.stop(now + 0.075);
   }
 
   public playHitChime(streak: number) {

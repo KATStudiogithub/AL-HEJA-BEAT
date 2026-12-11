@@ -223,7 +223,6 @@ export default function App() {
     (countsAsLifeLoss: boolean) => {
       if (phaseRef.current !== 'playing' || cardTransitionLockRef.current) return;
       cardTransitionLockRef.current = true;
-      speechRef.current?.markCardConsumed();
 
       soundEngine.playMissBuzz();
       setFeedbackState('miss');

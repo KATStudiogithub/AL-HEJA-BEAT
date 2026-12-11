@@ -45,8 +45,6 @@ interface SpeechRecognitionLike extends EventTarget {
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
   onspeechstart: ((ev: Event) => void) | null;
   onspeechend: ((ev: Event) => void) | null;
-  onsoundstart: ((ev: Event) => void) | null;
-  onsoundend: ((ev: Event) => void) | null;
   start(): void;
   stop(): void;
   abort(): void;
@@ -67,6 +65,11 @@ export function isSpeechRecognitionSupported(): boolean {
   return getSpeechRecognitionCtor() !== null;
 }
 
+function isAndroidBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /\bAndroid\b/i.test(navigator.userAgent);
+}
+
 export interface SpeechCallbacks {
   onStatusChange: (status: MicStatus, detail?: string) => void;
   onTranscript: (alternatives: string[], isFinal: boolean) => void;
@@ -83,19 +86,36 @@ function splitWords(text: string): string[] {
   return trimmed ? trimmed.split(/\s+/).filter(Boolean) : [];
 }
 
+function extractExplicitVowelTag(normWord: string): 'i' | 'u' | 'other' {
+  if (normWord.includes('ي') || normWord.includes('i') || normWord.includes('e')) return 'i';
+  if (normWord.includes('و') || normWord.includes('u') || normWord.includes('o')) return 'u';
+  return 'other';
+}
+
 function looksLikeSameWordRevision(prevWord: string, nextWord: string): boolean {
   const a = normalizeSpeechText(prevWord);
   const b = normalizeSpeechText(nextWord);
   if (!a || !b) return false;
   if (a === b) return true;
-  // Same starting letter (e.g., "با" -> "باء" / "بأ" / "به") is a finalization tweak
-  return a[0] === b[0];
+  if (a[0] !== b[0]) return false;
+
+  // Never treat a clear vowel shift (e.g., "با" -> "بي" or "بو") as a revision
+  if (extractExplicitVowelTag(a) !== extractExplicitVowelTag(b)) {
+    return false;
+  }
+
+  // Never treat concatenated multi-syllable words (e.g., "تا" -> "تاسا") as a revision
+  if (b.length >= a.length + 2 && b.length >= 4) {
+    return false;
+  }
+
+  return b.length <= 3;
 }
 
 /**
  * Pure, testable tracker for continuous SpeechRecognition result slots.
  * Prevents double-triggers on finalizations while preventing word-merges,
- * interim shrinks, or mobile in-place slot replacements from muting the mic.
+ * interim shrinks, concatenated syllables, or same-letter vowel shifts from muting the mic.
  */
 export class SpeechTranscriptTracker {
   private consumedCountByIndex = new Map<number, number>();
@@ -114,7 +134,7 @@ export class SpeechTranscriptTracker {
     this.cooldownUntil = 0;
   }
 
-  public markConsumed(now: number, cooldownMs = 250) {
+  public markConsumed(now: number, cooldownMs = 200) {
     for (const [idx, words] of this.latestWordsByIndex.entries()) {
       this.consumedCountByIndex.set(idx, words.length);
       this.consumedWordsByIndex.set(idx, words);
@@ -164,7 +184,6 @@ export class SpeechTranscriptTracker {
       const lastConsumedAt = this.consumedTimeByIndex.get(i) ?? 0;
 
       if (primaryWords.length < consumedCount) {
-        // Interim shrunk (e.g., 2 words collapsed to 1): clamp down so next words aren't blocked
         consumedCount = primaryWords.length;
         this.consumedCountByIndex.set(i, consumedCount);
         this.consumedWordsByIndex.set(i, primaryWords);
@@ -175,7 +194,6 @@ export class SpeechTranscriptTracker {
         primaryWords[0].length >= prevConsumedWords[0].length + prevConsumedWords[1].length &&
         primaryWords[primaryWords.length - 1] !== prevConsumedWords[prevConsumedWords.length - 1]
       ) {
-        // Earlier two words merged into one token while a brand-new trailing word appeared
         consumedCount = primaryWords.length - 1;
         this.consumedCountByIndex.set(i, consumedCount);
       } else if (
@@ -186,7 +204,16 @@ export class SpeechTranscriptTracker {
         now - lastConsumedAt >= 350 &&
         !looksLikeSameWordRevision(prevConsumedWords[0], primaryWords[0])
       ) {
-        // Mobile browsers sometimes replace results[0] in-place with a brand-new interim word
+        // Handle concatenated Arabic syllable ("تا" -> "تاسا") or in-place slot replacement ("با" -> "بي" / "تا")
+        const prevNorm = normalizeSpeechText(prevConsumedWords[0]);
+        const nextNorm = normalizeSpeechText(primaryWords[0]);
+        if (prevNorm && nextNorm.startsWith(prevNorm) && nextNorm.length >= prevNorm.length + 2) {
+          const tail = nextNorm.slice(prevNorm.length);
+          if (tail && !alternatives.includes(tail)) {
+            alternatives.push(tail);
+          }
+          continue;
+        }
         consumedCount = 0;
         this.consumedCountByIndex.set(i, 0);
       }
@@ -225,7 +252,10 @@ export class ArabicSpeechController {
   private restartTimer: number | null = null;
   private startingTimer: number | null = null;
   private watchdogTimer: number | null = null;
+  private speechFlushTimer: number | null = null;
   private lastStoppedAt = 0;
+  private sawTranscriptInSession = false;
+  private consecutiveEmptySpeechSessions = 0;
   private tracker = new SpeechTranscriptTracker();
   private callbacks: SpeechCallbacks;
 
@@ -254,23 +284,23 @@ export class ArabicSpeechController {
       return;
     }
 
-    // Avoid killing an already running session unnecessarily
     if (this.shouldListen && this.recognition) {
       return;
     }
 
     this.shouldListen = true;
+    this.consecutiveEmptySpeechSessions = 0;
     this.clearTimers();
     this.callbacks.onStatusChange('starting');
     this.callbacks.onVoiceActivity?.(false);
 
     const elapsedSinceStop = this.lastStoppedAt > 0 ? performance.now() - this.lastStoppedAt : 9999;
-    if (elapsedSinceStop < 240) {
+    if (elapsedSinceStop < 200) {
       this.restartTimer = window.setTimeout(() => {
         if (this.shouldListen) {
           this.createAndStartInstance(Ctor);
         }
-      }, 240 - elapsedSinceStop);
+      }, 200 - elapsedSinceStop);
     } else {
       this.createAndStartInstance(Ctor);
     }
@@ -290,12 +320,13 @@ export class ArabicSpeechController {
     this.callbacks.onStatusChange('idle');
   }
 
-  /**
-   * Marks the current spoken utterance as consumed for the active card so
-   * finalizations of the same spoken syllable never double-trigger the next card.
-   */
   public markCardConsumed() {
     this.tracker.markConsumed(performance.now(), 200);
+    if (this.speechFlushTimer !== null) {
+      window.clearTimeout(this.speechFlushTimer);
+      this.speechFlushTimer = null;
+    }
+    this.callbacks.onVoiceActivity?.(false);
   }
 
   private clearTimers() {
@@ -311,21 +342,32 @@ export class ArabicSpeechController {
       window.clearTimeout(this.watchdogTimer);
       this.watchdogTimer = null;
     }
+    if (this.speechFlushTimer !== null) {
+      window.clearTimeout(this.speechFlushTimer);
+      this.speechFlushTimer = null;
+    }
   }
 
-  private scheduleGentleWatchdog() {
+  private clearSpeechFlushTimer() {
+    if (this.speechFlushTimer !== null) {
+      window.clearTimeout(this.speechFlushTimer);
+      this.speechFlushTimer = null;
+    }
+  }
+
+  private scheduleSilentResultWatchdog() {
     if (this.watchdogTimer !== null) {
       window.clearTimeout(this.watchdogTimer);
     }
-    // Only intervene with a gentle stop() if Chrome goes completely silent for 30s without onend
+    // Reset ONLY when actual transcript text arrives; flush with stop() if Chrome goes quiet for 15s
     this.watchdogTimer = window.setTimeout(() => {
       if (!this.shouldListen || !this.recognition) return;
       try {
         this.recognition.stop();
       } catch {
-        // If stop fails, let onend/restart handle it cleanly
+        // onend handles restart
       }
-    }, 30000);
+    }, 15000);
   }
 
   private teardownActiveRecognition() {
@@ -340,8 +382,6 @@ export class ArabicSpeechController {
       rec.onresult = null;
       rec.onspeechstart = null;
       rec.onspeechend = null;
-      rec.onsoundstart = null;
-      rec.onsoundend = null;
       rec.stop();
     } catch {
       // Ignore stop errors if already ended
@@ -353,12 +393,15 @@ export class ArabicSpeechController {
 
     this.teardownActiveRecognition();
     this.tracker.reset();
+    this.sawTranscriptInSession = false;
 
     const rec = new Ctor();
     rec.lang = this.lang;
-    rec.continuous = true;
+    rec.continuous = !isAndroidBrowser();
     rec.interimResults = true;
     rec.maxAlternatives = 3;
+
+    let speechDetectedInSession = false;
 
     rec.onstart = () => {
       if (!this.shouldListen || this.recognition !== rec) return;
@@ -367,11 +410,9 @@ export class ArabicSpeechController {
         this.startingTimer = null;
       }
       this.callbacks.onStatusChange('listening');
-      this.scheduleGentleWatchdog();
+      this.scheduleSilentResultWatchdog();
     };
 
-    // Never abort a pending mic startup while waiting for browser permission/stream;
-    // only surface a helpful Retry notice if it still hasn't started after 4s.
     this.startingTimer = window.setTimeout(() => {
       if (this.shouldListen && this.recognition === rec) {
         this.callbacks.onStatusChange(
@@ -383,14 +424,21 @@ export class ArabicSpeechController {
 
     rec.onspeechstart = () => {
       if (!this.shouldListen || this.recognition !== rec) return;
+      speechDetectedInSession = true;
       this.callbacks.onVoiceActivity?.(true);
-      this.scheduleGentleWatchdog();
-    };
 
-    rec.onsoundstart = () => {
-      if (!this.shouldListen || this.recognition !== rec) return;
-      this.callbacks.onVoiceActivity?.(true);
-      this.scheduleGentleWatchdog();
+      // If Chrome hears speech but holds the stream for 1.6s without returning text,
+      // call stop() to flush the pending syllable and auto-restart cleanly.
+      this.clearSpeechFlushTimer();
+      this.speechFlushTimer = window.setTimeout(() => {
+        if (!this.shouldListen || this.recognition !== rec) return;
+        this.callbacks.onVoiceActivity?.(false);
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+      }, 1600);
     };
 
     rec.onspeechend = () => {
@@ -398,14 +446,8 @@ export class ArabicSpeechController {
       this.callbacks.onVoiceActivity?.(false);
     };
 
-    rec.onsoundend = () => {
-      if (!this.shouldListen || this.recognition !== rec) return;
-      this.callbacks.onVoiceActivity?.(false);
-    };
-
     rec.onresult = (event: SpeechRecognitionEventLike) => {
       if (!this.shouldListen || this.recognition !== rec) return;
-      this.scheduleGentleWatchdog();
 
       const slotInputs: SpeechResultSlotInput[] = [];
       for (let i = 0; i < event.results.length; i++) {
@@ -430,6 +472,11 @@ export class ArabicSpeechController {
       );
 
       if (alternatives.length > 0) {
+        this.sawTranscriptInSession = true;
+        this.consecutiveEmptySpeechSessions = 0;
+        this.clearSpeechFlushTimer();
+        this.scheduleSilentResultWatchdog();
+        this.callbacks.onVoiceActivity?.(false);
         this.callbacks.onTranscript(alternatives, isFinal);
       }
     };
@@ -480,12 +527,23 @@ export class ArabicSpeechController {
       this.callbacks.onVoiceActivity?.(false);
       if (!this.shouldListen) return;
 
+      // If voice was heard in 2 consecutive sessions with zero transcripts produced,
+      // automatically switch between ar-SA and ms-MY to match the speaker's accent/engine.
+      if (speechDetectedInSession && !this.sawTranscriptInSession) {
+        this.consecutiveEmptySpeechSessions += 1;
+        if (this.consecutiveEmptySpeechSessions >= 2) {
+          this.consecutiveEmptySpeechSessions = 0;
+          this.lang = this.lang === 'ar-SA' ? 'ms-MY' : 'ar-SA';
+        }
+      }
+
       this.clearTimers();
+      const delay = isAndroidBrowser() ? 90 : 140;
       this.restartTimer = window.setTimeout(() => {
         if (this.shouldListen) {
           this.createAndStartInstance(Ctor);
         }
-      }, 240);
+      }, delay);
     };
 
     this.recognition = rec;
@@ -501,7 +559,7 @@ export class ArabicSpeechController {
         if (this.shouldListen) {
           this.createAndStartInstance(Ctor);
         }
-      }, 320);
+      }, 280);
     }
   }
 }
