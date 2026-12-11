@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { SpeechTranscriptTracker } from '../speech/speechService';
 import { HIJAIYAH_CARDS } from './hijaiyahData';
 import { matchTranscriptToCard, normalizeSpeechText } from './phoneticMatcher';
 import {
@@ -117,4 +118,60 @@ test('pickNextCard avoids immediate duplicate when deck has > 1 card', () => {
   const first = deck[0];
   const next = pickNextCard(deck, first.id, () => 0);
   assert.notEqual(next.id, first.id);
+});
+
+test('SpeechTranscriptTracker prevents double-triggers while recovering from shrunk or merged words', () => {
+  const tracker = new SpeechTranscriptTracker();
+
+  // 1. User says "با" -> matches Card 1 -> markConsumed
+  let res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'با', confidence: 0 }] }],
+    0,
+    1000
+  );
+  assert.deepEqual(res.alternatives, ['با']);
+  tracker.markConsumed(1000, 280);
+
+  // 2. Finalization "باء" arrives after cooldown -> must NOT double-trigger Card 2
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: true, transcripts: [{ transcript: 'باء', confidence: 0.9 }] }],
+    0,
+    1400
+  );
+  assert.deepEqual(res.alternatives, []);
+
+  // 3. Word-shrink case: interim "يا با" consumed (2 words), then shrinks to "با" (1 word), then user says "تا"
+  tracker.reset();
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'يا با', confidence: 0 }] }],
+    0,
+    2000
+  );
+  assert.deepEqual(res.alternatives, ['يا با']);
+  tracker.markConsumed(2000, 280);
+
+  // Shrinks to 1 word -> clamped, not emitted
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'با', confidence: 0 }] }],
+    0,
+    2400
+  );
+  assert.deepEqual(res.alternatives, []);
+
+  // Next word "تا" arrives -> must NOT be blocked!
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'با تا', confidence: 0 }] }],
+    0,
+    2600
+  );
+  assert.deepEqual(res.alternatives, ['تا']);
+
+  // 4. Merged-prefix case: "با تا" consumed (2 words), then merges into "باتا ثا" (still 2 words!)
+  tracker.markConsumed(2600, 280);
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'باتا ثا', confidence: 0 }] }],
+    0,
+    3000
+  );
+  assert.deepEqual(res.alternatives, ['ثا']);
 });

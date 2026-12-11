@@ -293,6 +293,7 @@ export default function App() {
   const resumeGame = useCallback(() => {
     if (phaseRef.current !== 'paused') return;
     soundEngine.unlock();
+    cardTransitionLockRef.current = false;
     if (beatDurationMs > 0) {
       const remaining = remainingPauseMsRef.current ?? beatDurationMs;
       setCardStartedAt(performance.now() - (beatDurationMs - remaining));
