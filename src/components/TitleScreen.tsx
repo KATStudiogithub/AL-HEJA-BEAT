@@ -142,7 +142,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             Say the Arabic letter right on the beat.
           </h1>
           <p className="mt-3 max-w-xl text-base leading-relaxed text-slate-600 dark:text-slate-300">
-            Pronounce all 28 Hijaiyah letters across Fathah, Kasrah, and Dhammah in real time — tuned for Arabic, Malay dialect, and children&apos;s speech.
+            Pronounce all 28 Hijaiyah letters across Fathah, Kasrah, and Dhammah in real time — aligned with Malaysia&apos;s Riwayat Hafs &apos;an &apos;Asim (Rasm Uthmani) makhraj.
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium text-slate-500 dark:text-slate-400">

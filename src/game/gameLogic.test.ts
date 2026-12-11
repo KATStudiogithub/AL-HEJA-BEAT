@@ -83,6 +83,34 @@ test('friendly mode recognizes Malay dialect (Tafkhim rounded O) and authentic c
   assert.equal(matchTranscriptToCard('لي', raFathah, 'friendly').matched, false);
 });
 
+test('Malaysian Riwayat Hafs an Asim makhraj and Tafkhim rules are enforced', () => {
+  const jimFathah = HIJAIYAH_CARDS.find((c) => c.id === 'jim-fathah')!;
+  const jimKasrah = HIJAIYAH_CARDS.find((c) => c.id === 'jim-kasrah')!;
+  const qafFathah = HIJAIYAH_CARDS.find((c) => c.id === 'qaf-fathah')!;
+  const kafFathah = HIJAIYAH_CARDS.find((c) => c.id === 'kaf-fathah')!;
+  const sadFathah = HIJAIYAH_CARDS.find((c) => c.id === 'sad-fathah')!;
+
+  // Jim uses firm classical J (syiddah & jahr), never soft/Egyptian G
+  assert.equal(jimFathah.transliteration, 'JA');
+  assert.equal(jimKasrah.transliteration, 'JI');
+  assert.equal(matchTranscriptToCard('ga', jimFathah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('gee', jimKasrah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('ja', jimFathah, 'friendly').matched, true);
+
+  // Qaf uses pangkal lidah + Tafkhim (QO), never hamzah ('a'/'أ') or thin Kaf ('ka')
+  assert.equal(qafFathah.transliteration, 'QO');
+  assert.equal(matchTranscriptToCard('قو', qafFathah, 'friendly').matched, true);
+  assert.equal(matchTranscriptToCard('قا', qafFathah, 'friendly').matched, true);
+  assert.equal(matchTranscriptToCard('أ', qafFathah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('ka', qafFathah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('قا', kafFathah, 'friendly').matched, false);
+
+  // Sad uses heavy SO, distinct from Shin ("sha")
+  assert.equal(sadFathah.transliteration, 'SO');
+  assert.equal(matchTranscriptToCard('so', sadFathah, 'friendly').matched, true);
+  assert.equal(matchTranscriptToCard('sha', sadFathah, 'friendly').matched, false);
+});
+
 test('normalizeSpeechText normalizes Alef, Ya, Ta-Marbuta and strips diacritics', () => {
   assert.equal(normalizeSpeechText('أَ إِ آ ى ة'), 'ا ا ا ي ه');
 });

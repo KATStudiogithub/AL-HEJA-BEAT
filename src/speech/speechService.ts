@@ -579,8 +579,20 @@ export function speakArabicHint(text: string): Promise<boolean> {
       utterance.pitch = 1.0;
 
       const voices = window.speechSynthesis.getVoices();
+      const nonDialectArabic = (v: SpeechSynthesisVoice) => {
+        const lang = v.lang.toLowerCase();
+        return (
+          lang.startsWith('ar') &&
+          !lang.startsWith('ar-eg') &&
+          !lang.startsWith('ar-lb') &&
+          !lang.startsWith('ar-sy') &&
+          !lang.startsWith('ar-jo')
+        );
+      };
       const arabicVoice =
         voices.find((v) => v.lang.toLowerCase().startsWith('ar-sa')) ??
+        voices.find((v) => v.lang.toLowerCase() === 'ar-001') ??
+        voices.find(nonDialectArabic) ??
         voices.find((v) => v.lang.toLowerCase().startsWith('ar'));
       if (arabicVoice) {
         utterance.voice = arabicVoice;
