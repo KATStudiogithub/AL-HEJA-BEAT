@@ -1,0 +1,6 @@
+{
+  "name": "Hijaiyah Beat",
+  "description": "Voice-activated Arabic Hijaiyah rhythm game with real-time Arabic speech recognition and Harakat drills.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
