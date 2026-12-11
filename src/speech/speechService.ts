@@ -72,8 +72,8 @@ export class ArabicSpeechController {
   private lang: SpeechLang = 'ar-SA';
   private restartTimer: number | null = null;
   private startingTimer: number | null = null;
-  private consumedPrefixByIndex = new Map<number, string>();
-  private latestTranscriptByIndex = new Map<number, string>();
+  private consumedWordCountByIndex = new Map<number, number>();
+  private latestWordCountByIndex = new Map<number, number>();
   private cooldownUntil = 0;
   private callbacks: SpeechCallbacks;
 
@@ -127,15 +127,16 @@ export class ArabicSpeechController {
   }
 
   /**
-   * Records what has already been consumed in the continuous stream so a single
-   * utterance never double-triggers the next card, while allowing new words
-   * appended to the same result slot to still be recognized immediately.
+   * Locks the exact spoken word count per resultIndex so finalizations or
+   * alternative hypotheses of the same spoken syllable never double-trigger
+   * the newly dealt next card, while allowing genuinely new subsequent words
+   * in the same continuous slot to be evaluated.
    */
   public markCardConsumed() {
-    for (const [idx, text] of this.latestTranscriptByIndex.entries()) {
-      this.consumedPrefixByIndex.set(idx, text);
+    for (const [idx, count] of this.latestWordCountByIndex.entries()) {
+      this.consumedWordCountByIndex.set(idx, count);
     }
-    this.cooldownUntil = performance.now() + 220;
+    this.cooldownUntil = performance.now() + 420;
   }
 
   private clearTimers() {
@@ -165,9 +166,9 @@ export class ArabicSpeechController {
     rec.lang = this.lang;
     rec.continuous = true;
     rec.interimResults = true;
-    rec.maxAlternatives = 5;
-    this.consumedPrefixByIndex.clear();
-    this.latestTranscriptByIndex.clear();
+    rec.maxAlternatives = 2;
+    this.consumedWordCountByIndex.clear();
+    this.latestWordCountByIndex.clear();
 
     rec.onstart = () => {
       if (!this.shouldListen) return;
@@ -198,28 +199,39 @@ export class ArabicSpeechController {
         const res = event.results[i];
         if (res.isFinal) isFinal = true;
 
-        const primaryText = res[0]?.transcript?.trim() ?? '';
-        if (primaryText) {
-          this.latestTranscriptByIndex.set(i, primaryText);
+        const primaryRaw = res[0]?.transcript?.trim() ?? '';
+        const primaryWords = primaryRaw ? primaryRaw.split(/\s+/).filter(Boolean) : [];
+        if (primaryWords.length > 0) {
+          this.latestWordCountByIndex.set(i, primaryWords.length);
         }
 
         if (now < this.cooldownUntil) {
+          if (primaryWords.length > 0) {
+            this.consumedWordCountByIndex.set(i, primaryWords.length);
+          }
           continue;
         }
 
-        const consumed = this.consumedPrefixByIndex.get(i) ?? '';
-        for (let a = 0; a < res.length; a++) {
-          let text = res[a]?.transcript?.trim();
-          if (!text) continue;
+        const consumedCount = this.consumedWordCountByIndex.get(i) ?? 0;
+        // Skip if no genuinely new word has been spoken in this slot
+        if (primaryWords.length <= consumedCount) {
+          continue;
+        }
 
-          if (consumed && text.startsWith(consumed)) {
-            text = text.slice(consumed.length).trim();
-          } else if (consumed && text === consumed) {
-            continue;
-          }
+        const freshPrimary = primaryWords.slice(consumedCount).join(' ');
+        if (freshPrimary) {
+          alternatives.push(freshPrimary);
+        }
 
-          if (text) {
-            alternatives.push(text);
+        // Only consider secondary alternative if high confidence (>= 0.5) or interim
+        const alt1 = res[1];
+        if (alt1 && (alt1.confidence === 0 || alt1.confidence >= 0.5)) {
+          const altWords = alt1.transcript.trim().split(/\s+/).filter(Boolean);
+          if (altWords.length > consumedCount) {
+            const freshAlt = altWords.slice(consumedCount).join(' ');
+            if (freshAlt && freshAlt !== freshPrimary) {
+              alternatives.push(freshAlt);
+            }
           }
         }
       }

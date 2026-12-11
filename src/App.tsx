@@ -172,6 +172,7 @@ export default function App() {
     setCardSequence((s) => s + 1);
     setCardStartedAt(performance.now());
     setFeedbackState('idle');
+    setLastHeard('');
     setBeatPulseKey((k) => k + 1);
     soundEngine.playBeatTick(true);
     cardTransitionLockRef.current = false;
@@ -317,15 +318,21 @@ export default function App() {
       },
       onTranscript: (alternatives) => {
         if (phaseRef.current !== 'playing' || cardTransitionLockRef.current) return;
-        const latestDisplay = alternatives[alternatives.length - 1] ?? '';
-        if (latestDisplay) {
-          setLastHeard(latestDisplay);
+        const primaryDisplay = alternatives[0] ?? '';
+        if (primaryDisplay) {
+          setLastHeard(primaryDisplay);
         }
         const activeCard = currentCardRef.current;
-        for (const alt of alternatives) {
+        for (let idx = 0; idx < alternatives.length; idx++) {
+          const alt = alternatives[idx];
           const result = matchTranscriptToCard(alt, activeCard, 'friendly');
           if (result.matched) {
             registerHit(result.matchedToken ?? alt);
+            break;
+          }
+          // If the primary ASR transcript explicitly had a conflicting vowel (e.g. "بي" for "بَ"),
+          // never allow a bare-consonant secondary guess ("ب") to pass it.
+          if (idx === 0 && result.conflict) {
             break;
           }
         }

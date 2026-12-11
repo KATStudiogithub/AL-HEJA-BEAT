@@ -23,25 +23,41 @@ test('HIJAIYAH_CARDS contains all 28 letters x 3 harakat = 84 cards', () => {
   assert.equal(getFilteredDeck('dhammah').length, 28);
 });
 
-test('phonetic matcher matches Arabic STT approximations and rejects opposing vowels in strict mode', () => {
+test('phonetic matcher matches Arabic STT approximations and rejects opposing vowels and wrong letters', () => {
   const baFathah = HIJAIYAH_CARDS.find((c) => c.id === 'ba-fathah')!;
   const baKasrah = HIJAIYAH_CARDS.find((c) => c.id === 'ba-kasrah')!;
   const baDhammah = HIJAIYAH_CARDS.find((c) => c.id === 'ba-dhammah')!;
+  const mimFathah = HIJAIYAH_CARDS.find((c) => c.id === 'mim-fathah')!;
 
-  assert.equal(matchTranscriptToCard('با', baFathah, 'strict').matched, true);
-  assert.equal(matchTranscriptToCard('باء', baFathah, 'strict').matched, true);
-  assert.equal(matchTranscriptToCard('ب', baFathah, 'strict').matched, true);
-  assert.equal(matchTranscriptToCard('ba', baFathah, 'strict').matched, true);
+  assert.equal(matchTranscriptToCard('با', baFathah, 'friendly').matched, true);
+  assert.equal(matchTranscriptToCard('باء', baFathah, 'friendly').matched, true);
+  assert.equal(matchTranscriptToCard('ب', baFathah, 'friendly').matched, true);
+  assert.equal(matchTranscriptToCard('ba', baFathah, 'friendly').matched, true);
 
-  assert.equal(matchTranscriptToCard('بي', baFathah, 'strict').matched, false);
-  assert.equal(matchTranscriptToCard('بو', baFathah, 'strict').matched, false);
-  assert.equal(matchTranscriptToCard('بي', baKasrah, 'strict').matched, true);
-  assert.equal(matchTranscriptToCard('بو', baDhammah, 'strict').matched, true);
-  assert.equal(matchTranscriptToCard('با', baDhammah, 'strict').matched, false);
-  assert.equal(matchTranscriptToCard('أهلا با', baFathah, 'strict').matched, true);
+  // Wrong vowels must be rejected and flagged as explicit conflicts
+  const wrongKasrah = matchTranscriptToCard('بي', baFathah, 'friendly');
+  assert.equal(wrongKasrah.matched, false);
+  assert.equal(wrongKasrah.conflict, true);
+  assert.equal(matchTranscriptToCard('بو', baFathah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('بي', baKasrah, 'friendly').matched, true);
+  assert.equal(matchTranscriptToCard('بو', baDhammah, 'friendly').matched, true);
+  assert.equal(matchTranscriptToCard('با', baDhammah, 'friendly').matched, false);
+
+  // Fathah-sounding letter names ("باء") must NOT pass Kasrah/Dhammah
+  assert.equal(matchTranscriptToCard('باء', baKasrah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('باء', baDhammah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('ميم', mimFathah, 'friendly').matched, false);
+
+  // Wrong consonants & unrelated words must be rejected (no cross-letter leaks!)
+  assert.equal(matchTranscriptToCard('ما', baFathah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('فا', baFathah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('با', mimFathah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('نا', mimFathah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('بسم', baFathah, 'friendly').matched, false);
+  assert.equal(matchTranscriptToCard('من', mimFathah, 'friendly').matched, false);
 });
 
-test('friendly mode recognizes Malay dialect (Tafkhim rounded O) and children speech approximations', () => {
+test('friendly mode recognizes Malay dialect (Tafkhim rounded O) and authentic children speech approximations', () => {
   const khaFathah = HIJAIYAH_CARDS.find((c) => c.id === 'kha-fathah')!;
   const thaFathah = HIJAIYAH_CARDS.find((c) => c.id === 'tha-fathah')!;
   const raFathah = HIJAIYAH_CARDS.find((c) => c.id === 'ra-fathah')!;
@@ -57,10 +73,13 @@ test('friendly mode recognizes Malay dialect (Tafkhim rounded O) and children sp
   // Strict mode rejects rounded-O Fathah
   assert.equal(matchTranscriptToCard('خو', khaFathah, 'strict').matched, false);
 
-  // Children's speech approximations (pelat R -> la/wa, Tha -> sa/ta, Ayn -> nga/ah)
+  // Authentic children speech approximations
   assert.equal(matchTranscriptToCard('لا', raFathah, 'friendly').matched, true);
-  assert.equal(matchTranscriptToCard('تا', thaFathah, 'friendly').matched, true);
+  assert.equal(matchTranscriptToCard('سا', thaFathah, 'friendly').matched, true);
   assert.equal(matchTranscriptToCard('nga', aynFathah, 'friendly').matched, true);
+
+  // Wrong vowel even in child approximation must still be rejected
+  assert.equal(matchTranscriptToCard('لي', raFathah, 'friendly').matched, false);
 });
 
 test('normalizeSpeechText normalizes Alef, Ya, Ta-Marbuta and strips diacritics', () => {

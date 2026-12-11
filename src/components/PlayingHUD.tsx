@@ -367,7 +367,13 @@ export const PlayingHUD: React.FC<PlayingHUDProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             {lastHeard && (
-              <span className="font-arabic text-sm font-bold text-emerald-700 dark:text-emerald-400">
+              <span
+                className={`font-arabic text-sm font-bold ${
+                  feedbackState === 'hit'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
                 Heard: {lastHeard}
               </span>
             )}

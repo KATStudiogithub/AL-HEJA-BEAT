@@ -46,7 +46,6 @@ function detectExplicitHarakatConflict(
 
   if (baseNorm !== 'ا' && baseNorm !== 'ي' && baseNorm !== 'و') {
     if (card.harakat === 'fathah') {
-      // In friendly (Malay/Kids) mode, rounded "O" Fathah on Tafkhim letters (خو/رو/صو/ضو/طو/ظو/غو/قو) is valid!
       if (profile === 'friendly' && TAFKHIM_FATHAH_LETTERS.has(baseNorm) && norm === `${baseNorm}و`) {
         return false;
       }
@@ -69,6 +68,7 @@ export interface MatchResult {
   matched: boolean;
   matchedToken: string | null;
   confidence: 'exact' | 'phonetic' | 'dialect' | 'none';
+  conflict?: boolean;
 }
 
 export function matchTranscriptToCard(
@@ -81,12 +81,11 @@ export function matchTranscriptToCard(
     return { matched: false, matchedToken: null, confidence: 'none' };
   }
 
-  // Split by whitespace and inspect recent tokens first (continuous recognition appends words)
+  // Inspect only the latest 2 spoken tokens so old words never falsely match
   const rawTokens = cleanedRaw.split(/\s+/).filter(Boolean);
-  const candidateTokens = [...rawTokens.slice(-5).reverse()];
+  const candidateTokens = [...rawTokens.slice(-2).reverse()];
 
-  // Also test the full normalized string if short (1-2 tokens)
-  if (rawTokens.length <= 2) {
+  if (rawTokens.length === 1) {
     candidateTokens.unshift(cleanedRaw);
   }
 
@@ -100,12 +99,15 @@ export function matchTranscriptToCard(
       ? new Set(card.friendlyMatches.map(normalizeSpeechText))
       : new Set<string>();
 
+  let sawConflict = false;
+
   for (const token of candidateTokens) {
     if (token === exactCardArabic || card.acceptedMatches.includes(token)) {
       return { matched: true, matchedToken: token, confidence: 'exact' };
     }
 
     if (detectExplicitHarakatConflict(token, card, profile)) {
+      sawConflict = true;
       continue;
     }
 
@@ -120,7 +122,7 @@ export function matchTranscriptToCard(
       return { matched: true, matchedToken: token, confidence: 'dialect' };
     }
 
-    // Check if the spoken token is an elongated syllable matching the letter + vowel
+    // Check exact 2-char elongated syllable matching the letter + vowel
     const baseNorm = normalizeSpeechText(card.baseLetter);
     if (baseNorm !== 'ا') {
       const longVowelSuffix: Record<HarakatType, string[]> = {
@@ -138,25 +140,7 @@ export function matchTranscriptToCard(
         }
       }
     }
-
-    // Friendly mode: if ASR transcribed a short 2-3 char Arabic word starting with the target syllable (e.g., "با.." or "في..")
-    // or starting with the target base letter when ASR dropped short vowel
-    if (profile === 'friendly' && normToken.length >= 2 && normToken.length <= 4) {
-      const firstChar = normToken[0];
-      if (firstChar === baseNorm) {
-        const secondChar = normToken[1];
-        const isOppositeLongVowel =
-          (card.harakat === 'fathah' &&
-            (secondChar === 'ي' || (secondChar === 'و' && !TAFKHIM_FATHAH_LETTERS.has(baseNorm)))) ||
-          (card.harakat === 'kasrah' && (secondChar === 'ا' || secondChar === 'و')) ||
-          (card.harakat === 'dhammah' && (secondChar === 'ا' || secondChar === 'ي'));
-
-        if (!isOppositeLongVowel) {
-          return { matched: true, matchedToken: token, confidence: 'dialect' };
-        }
-      }
-    }
   }
 
-  return { matched: false, matchedToken: null, confidence: 'none' };
+  return { matched: false, matchedToken: null, confidence: 'none', conflict: sawConflict };
 }
