@@ -27,10 +27,13 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Run unit tests
-        run: npx --yes tsx --test src/game/gameLogic.test.ts
+        run: npm exec -- tsx --test src/game/gameLogic.test.ts
+
+      - name: Typecheck
+        run: npm run lint
 
       - name: Build production bundle
         env:
