@@ -31,6 +31,8 @@ interface PlayingHUDProps {
   onToggleTransliteration: () => void;
   micStatus: MicStatus;
   micDetail: string;
+  micReady: boolean;
+  waitingForMic: boolean;
   voiceActive: boolean;
   lastHeard: string;
   feedbackState: 'idle' | 'hit' | 'miss';
@@ -65,6 +67,8 @@ export const PlayingHUD: React.FC<PlayingHUDProps> = ({
   onToggleTransliteration,
   micStatus,
   micDetail,
+  micReady,
+  waitingForMic,
   voiceActive,
   lastHeard,
   feedbackState,
@@ -84,7 +88,7 @@ export const PlayingHUD: React.FC<PlayingHUDProps> = ({
 
   // Smooth 60fps ring countdown via direct DOM ref mutation (no React 60Hz re-renders)
   useEffect(() => {
-    if (mode !== 'endless' || beatDurationMs === 0 || paused) return;
+    if (mode !== 'endless' || beatDurationMs === 0 || paused || waitingForMic) return;
 
     let rafId = 0;
     const tick = () => {
@@ -114,7 +118,7 @@ export const PlayingHUD: React.FC<PlayingHUDProps> = ({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [mode, paused, beatDurationMs, cardStartedAt, cardSequence]);
+  }, [mode, paused, waitingForMic, beatDurationMs, cardStartedAt, cardSequence]);
 
   const cardFeedbackClasses =
     feedbackState === 'hit'
@@ -253,8 +257,65 @@ export const PlayingHUD: React.FC<PlayingHUDProps> = ({
           <div
             key={`card-${cardSequence}`}
             data-testid="active-card"
-            className={`relative flex w-[300px] sm:w-[360px] flex-col items-center justify-center rounded-3xl border-2 px-6 py-8 sm:py-10 shadow-sm transition-colors duration-150 animate-card-enter ${cardFeedbackClasses}`}
+            className={`relative flex w-[300px] sm:w-[360px] flex-col items-center justify-center rounded-3xl border-2 px-6 pt-5 pb-7 sm:pt-6 sm:pb-8 shadow-sm transition-colors duration-150 animate-card-enter ${cardFeedbackClasses}`}
           >
+            {/* Fixed-height Prompt Cue: tells reader exactly when mic is ready */}
+            <div className="mb-2 flex h-8 items-center justify-center">
+              {feedbackState === 'hit' ? (
+                <span
+                  data-testid="speak-cue"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1 text-xs font-bold text-white"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Tepat!</span>
+                </span>
+              ) : feedbackState === 'miss' ? (
+                <span
+                  data-testid="speak-cue"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1 text-xs font-bold text-white"
+                >
+                  <span>Masa tamat</span>
+                </span>
+              ) : paused ? (
+                <span
+                  data-testid="speak-cue"
+                  className="inline-flex items-center rounded-xl bg-slate-200 px-3 py-1 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  Dijeda
+                </span>
+              ) : micStatus === 'listening' && voiceActive ? (
+                <span
+                  data-testid="speak-cue"
+                  className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1 text-xs font-bold text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-300"
+                >
+                  <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping" aria-hidden="true" />
+                  <span>Mendengar suara...</span>
+                </span>
+              ) : micStatus === 'listening' && micReady ? (
+                <span
+                  data-testid="speak-cue"
+                  className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-1 text-xs font-bold text-emerald-800 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:text-emerald-300"
+                >
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+                  <span>Sila Sebut</span>
+                </span>
+              ) : waitingForMic ? (
+                <span
+                  data-testid="speak-cue"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  <span>Menyediakan mikrofon...</span>
+                </span>
+              ) : (
+                <span
+                  data-testid="speak-cue"
+                  className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-300"
+                >
+                  Guna butang Tap Hit
+                </span>
+              )}
+            </div>
+
             {/* Endless Countdown Timer Ring around Letter */}
             <div className="relative flex h-60 w-60 sm:h-68 sm:w-68 items-center justify-center">
               {mode === 'endless' && beatDurationMs > 0 && (
@@ -365,8 +426,10 @@ export const PlayingHUD: React.FC<PlayingHUDProps> = ({
               <MicOff className="h-4 w-4 shrink-0 text-rose-500" aria-hidden="true" />
             )}
             <span className="truncate font-semibold text-slate-700 dark:text-slate-200">
-              {micStatus === 'listening' && (voiceActive ? 'Hearing voice...' : 'Listening...')}
-              {micStatus === 'starting' && 'Starting microphone...'}
+              {micStatus === 'listening' && voiceActive && 'Mendengar suara...'}
+              {micStatus === 'listening' && !voiceActive && micReady && 'Sila sebut bunyi huruf di atas'}
+              {micStatus === 'listening' && !voiceActive && !micReady && 'Menyediakan mikrofon...'}
+              {micStatus === 'starting' && 'Menyediakan mikrofon...'}
               {micStatus === 'denied' && 'Mic Blocked — Tap Hit below or allow mic'}
               {micStatus === 'unsupported' && 'Speech API unavailable — Tap Hit below'}
               {micStatus === 'error' && (micDetail || 'Reconnecting mic...')}

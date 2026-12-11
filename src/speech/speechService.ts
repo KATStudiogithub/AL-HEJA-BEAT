@@ -40,6 +40,8 @@ interface SpeechRecognitionLike extends EventTarget {
   interimResults: boolean;
   maxAlternatives: number;
   onstart: ((ev: Event) => void) | null;
+  onaudiostart?: ((ev: Event) => void) | null;
+  onaudioend?: ((ev: Event) => void) | null;
   onend: ((ev: Event) => void) | null;
   onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
@@ -72,6 +74,7 @@ function isAndroidBrowser(): boolean {
 
 export interface SpeechCallbacks {
   onStatusChange: (status: MicStatus, detail?: string) => void;
+  onReadyChange?: (ready: boolean) => void;
   onTranscript: (alternatives: string[], isFinal: boolean) => void;
   onVoiceActivity?: (active: boolean) => void;
 }
@@ -134,7 +137,7 @@ export class SpeechTranscriptTracker {
     this.cooldownUntil = 0;
   }
 
-  public markConsumed(now: number, cooldownMs = 200) {
+  public markConsumed(now: number, cooldownMs = 120) {
     for (const [idx, words] of this.latestWordsByIndex.entries()) {
       this.consumedCountByIndex.set(idx, words.length);
       this.consumedWordsByIndex.set(idx, words);
@@ -248,9 +251,12 @@ export class SpeechTranscriptTracker {
 export class ArabicSpeechController {
   private recognition: SpeechRecognitionLike | null = null;
   private shouldListen = false;
+  private audioReady = false;
+  private utteranceTranscriptReceived = false;
   private lang: SpeechLang = 'ar-SA';
   private restartTimer: number | null = null;
   private startingTimer: number | null = null;
+  private readyFallbackTimer: number | null = null;
   private watchdogTimer: number | null = null;
   private speechFlushTimer: number | null = null;
   private lastStoppedAt = 0;
@@ -259,6 +265,12 @@ export class ArabicSpeechController {
 
   constructor(callbacks: SpeechCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  private setAudioReady(ready: boolean) {
+    if (this.audioReady === ready) return;
+    this.audioReady = ready;
+    this.callbacks.onReadyChange?.(ready);
   }
 
   public setLang(lang: SpeechLang) {
@@ -275,6 +287,7 @@ export class ArabicSpeechController {
     }
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
+      this.setAudioReady(false);
       this.callbacks.onStatusChange(
         'unsupported',
         'Web Speech API is not supported in this browser. Use Chrome, Edge, or Tap to Hit.'
@@ -288,16 +301,17 @@ export class ArabicSpeechController {
 
     this.shouldListen = true;
     this.clearTimers();
+    this.setAudioReady(false);
     this.callbacks.onStatusChange('starting');
     this.callbacks.onVoiceActivity?.(false);
 
     const elapsedSinceStop = this.lastStoppedAt > 0 ? performance.now() - this.lastStoppedAt : 9999;
-    if (elapsedSinceStop < 200) {
+    if (elapsedSinceStop < 90) {
       this.restartTimer = window.setTimeout(() => {
         if (this.shouldListen) {
           this.createAndStartInstance(Ctor);
         }
-      }, 200 - elapsedSinceStop);
+      }, 90 - elapsedSinceStop);
     } else {
       this.createAndStartInstance(Ctor);
     }
@@ -313,16 +327,15 @@ export class ArabicSpeechController {
     this.clearTimers();
     this.teardownActiveRecognition();
     this.tracker.reset();
+    this.setAudioReady(false);
     this.callbacks.onVoiceActivity?.(false);
     this.callbacks.onStatusChange('idle');
   }
 
   public markCardConsumed() {
-    this.tracker.markConsumed(performance.now(), 200);
-    if (this.speechFlushTimer !== null) {
-      window.clearTimeout(this.speechFlushTimer);
-      this.speechFlushTimer = null;
-    }
+    this.tracker.markConsumed(performance.now(), 120);
+    this.utteranceTranscriptReceived = true;
+    this.clearSpeechFlushTimer();
     this.callbacks.onVoiceActivity?.(false);
   }
 
@@ -334,6 +347,10 @@ export class ArabicSpeechController {
     if (this.startingTimer !== null) {
       window.clearTimeout(this.startingTimer);
       this.startingTimer = null;
+    }
+    if (this.readyFallbackTimer !== null) {
+      window.clearTimeout(this.readyFallbackTimer);
+      this.readyFallbackTimer = null;
     }
     if (this.watchdogTimer !== null) {
       window.clearTimeout(this.watchdogTimer);
@@ -372,8 +389,11 @@ export class ArabicSpeechController {
     if (!rec) return;
     this.recognition = null;
     this.lastStoppedAt = performance.now();
+    this.setAudioReady(false);
     try {
       rec.onstart = null;
+      rec.onaudiostart = null;
+      rec.onaudioend = null;
       rec.onend = null;
       rec.onerror = null;
       rec.onresult = null;
@@ -390,12 +410,16 @@ export class ArabicSpeechController {
 
     this.teardownActiveRecognition();
     this.tracker.reset();
+    this.setAudioReady(false);
+    this.utteranceTranscriptReceived = false;
 
     const rec = new Ctor();
     rec.lang = this.lang;
     rec.continuous = !isAndroidBrowser();
     rec.interimResults = true;
     rec.maxAlternatives = 3;
+
+    const supportsAudioStartEvent = 'onaudiostart' in rec;
 
     rec.onstart = () => {
       if (!this.shouldListen || this.recognition !== rec) return;
@@ -405,10 +429,40 @@ export class ArabicSpeechController {
       }
       this.callbacks.onStatusChange('listening');
       this.scheduleSilentResultWatchdog();
+
+      if (supportsAudioStartEvent) {
+        if (this.readyFallbackTimer !== null) {
+          window.clearTimeout(this.readyFallbackTimer);
+        }
+        // Fallback in case a browser emits onstart without onaudiostart
+        this.readyFallbackTimer = window.setTimeout(() => {
+          this.readyFallbackTimer = null;
+          if (this.shouldListen && this.recognition === rec) {
+            this.setAudioReady(true);
+          }
+        }, 1200);
+      } else {
+        this.setAudioReady(true);
+      }
+    };
+
+    rec.onaudiostart = () => {
+      if (!this.shouldListen || this.recognition !== rec) return;
+      if (this.readyFallbackTimer !== null) {
+        window.clearTimeout(this.readyFallbackTimer);
+        this.readyFallbackTimer = null;
+      }
+      this.setAudioReady(true);
+    };
+
+    rec.onaudioend = () => {
+      if (this.recognition !== rec) return;
+      this.setAudioReady(false);
     };
 
     this.startingTimer = window.setTimeout(() => {
       if (this.shouldListen && this.recognition === rec) {
+        this.setAudioReady(false);
         this.callbacks.onStatusChange(
           'error',
           'Waiting for mic permission or tap Retry Mic'
@@ -418,10 +472,11 @@ export class ArabicSpeechController {
 
     rec.onspeechstart = () => {
       if (!this.shouldListen || this.recognition !== rec) return;
+      this.utteranceTranscriptReceived = false;
+      this.setAudioReady(true);
       this.callbacks.onVoiceActivity?.(true);
 
-      // If Chrome hears speech but holds the stream for 1.6s without returning text,
-      // call stop() to flush the pending syllable and auto-restart cleanly.
+      // Flush held continuous buffer after 950ms if Chrome hasn't emitted text yet
       this.clearSpeechFlushTimer();
       this.speechFlushTimer = window.setTimeout(() => {
         if (!this.shouldListen || this.recognition !== rec) return;
@@ -431,12 +486,26 @@ export class ArabicSpeechController {
         } catch {
           // ignore
         }
-      }, 1600);
+      }, 950);
     };
 
     rec.onspeechend = () => {
       if (!this.shouldListen || this.recognition !== rec) return;
       this.callbacks.onVoiceActivity?.(false);
+
+      // Once user stops speaking a short Hijaiyah syllable without an immediate transcript,
+      // flush within 300ms instead of waiting a full second
+      if (!this.utteranceTranscriptReceived) {
+        this.clearSpeechFlushTimer();
+        this.speechFlushTimer = window.setTimeout(() => {
+          if (!this.shouldListen || this.recognition !== rec) return;
+          try {
+            rec.stop();
+          } catch {
+            // ignore
+          }
+        }, 300);
+      }
     };
 
     rec.onresult = (event: SpeechRecognitionEventLike) => {
@@ -465,6 +534,7 @@ export class ArabicSpeechController {
       );
 
       if (alternatives.length > 0) {
+        this.utteranceTranscriptReceived = true;
         this.clearSpeechFlushTimer();
         this.scheduleSilentResultWatchdog();
         this.callbacks.onVoiceActivity?.(false);
@@ -517,11 +587,12 @@ export class ArabicSpeechController {
         this.recognition = null;
         this.lastStoppedAt = performance.now();
       }
+      this.setAudioReady(false);
       this.callbacks.onVoiceActivity?.(false);
       if (!this.shouldListen) return;
 
       this.clearTimers();
-      const delay = isAndroidBrowser() ? 90 : 140;
+      const delay = isAndroidBrowser() ? 60 : 50;
       this.restartTimer = window.setTimeout(() => {
         if (this.shouldListen) {
           this.createAndStartInstance(Ctor);
@@ -537,12 +608,13 @@ export class ArabicSpeechController {
         this.recognition = null;
         this.lastStoppedAt = performance.now();
       }
+      this.setAudioReady(false);
       this.clearTimers();
       this.restartTimer = window.setTimeout(() => {
         if (this.shouldListen) {
           this.createAndStartInstance(Ctor);
         }
-      }, 280);
+      }, 150);
     }
   }
 }

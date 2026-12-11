@@ -273,4 +273,30 @@ test('SpeechTranscriptTracker prevents double-triggers while recovering from shr
     7400
   );
   assert.deepEqual(res.alternatives, ['سا']);
+
+  // 9. Fast speaker right after 220ms card transition (default 120ms cooldown has already cleared)
+  tracker.reset();
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'با', confidence: 0 }] }],
+    0,
+    8000
+  );
+  assert.deepEqual(res.alternatives, ['با']);
+  tracker.markConsumed(8000);
+
+  // Within 120ms cooldown (t=8080) -> suppressed
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'با تا', confidence: 0 }] }],
+    0,
+    8080
+  );
+  assert.deepEqual(res.alternatives, []);
+
+  // At 230ms (right as next card appears, t=8230) -> unlocked and fast
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'با تا جا', confidence: 0 }] }],
+    0,
+    8230
+  );
+  assert.deepEqual(res.alternatives, ['جا']);
 });

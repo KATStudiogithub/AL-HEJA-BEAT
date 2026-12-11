@@ -75,6 +75,7 @@ export default function App() {
 
   const [micStatus, setMicStatus] = useState<MicStatus>('idle');
   const [micDetail, setMicDetail] = useState('');
+  const [micReady, setMicReady] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [lastHeard, setLastHeard] = useState('');
 
@@ -110,10 +111,14 @@ export default function App() {
   bestStreakRef.current = bestStreak;
   const cardTransitionLockRef = useRef(false);
   const remainingPauseMsRef = useRef<number | null>(null);
+  const micPausedRemainingMsRef = useRef<number | null>(null);
+  const cardStartedAtRef = useRef(cardStartedAt);
+  cardStartedAtRef.current = cardStartedAt;
   const speechRef = useRef<ArabicSpeechController | null>(null);
 
   const beatDurationMs = useMemo(() => getBeatDurationMs(streak, endlessTimerMs), [streak, endlessTimerMs]);
   const multiplier = useMemo(() => getComboMultiplier(streak), [streak]);
+  const waitingForMic = micStatus === 'starting' || (micStatus === 'listening' && !micReady);
 
   // Sync Tailwind .dark class
   useEffect(() => {
@@ -169,9 +174,12 @@ export default function App() {
 
   const dealNextCard = useCallback((prevId?: string) => {
     const next = pickNextCard(deckRef.current, prevId);
+    const now = performance.now();
+    micPausedRemainingMsRef.current = null;
+    cardStartedAtRef.current = now;
     setCurrentCard(next);
     setCardSequence((s) => s + 1);
-    setCardStartedAt(performance.now());
+    setCardStartedAt(now);
     setFeedbackState('idle');
     setLastHeard('');
     setBeatPulseKey((k) => k + 1);
@@ -254,10 +262,13 @@ export default function App() {
   const startGame = useCallback(() => {
     soundEngine.unlock();
     remainingPauseMsRef.current = null;
+    micPausedRemainingMsRef.current = null;
     cardTransitionLockRef.current = false;
 
     const initialDeck = getFilteredDeck(modeRef.current === 'practice' ? harakatFilter : 'all');
     const firstCard = pickNextCard(initialDeck);
+    const now = performance.now();
+    cardStartedAtRef.current = now;
 
     setScore(0);
     setStreak(0);
@@ -269,7 +280,7 @@ export default function App() {
     setRunSummary(null);
     setCurrentCard(firstCard);
     setCardSequence((s) => s + 1);
-    setCardStartedAt(performance.now());
+    setCardStartedAt(now);
     setFeedbackState('idle');
     setBeatPulseKey((k) => k + 1);
     setPhase('playing');
@@ -317,6 +328,9 @@ export default function App() {
         setMicStatus(status);
         setMicDetail(detail ?? '');
       },
+      onReadyChange: (ready) => {
+        setMicReady(ready);
+      },
       onVoiceActivity: (active) => {
         setVoiceActive(active);
       },
@@ -350,9 +364,33 @@ export default function App() {
     };
   }, [registerHit]);
 
-  // Endless mode beat timeout & metronome mid-beat pulse (only when timer > 0)
+  // Pause Endless countdown while the microphone is initializing or reconnecting
   useEffect(() => {
-    if (phase !== 'playing' || mode !== 'endless' || beatDurationMs <= 0) return;
+    if (phase !== 'playing' || mode !== 'endless' || beatDurationMs <= 0) {
+      micPausedRemainingMsRef.current = null;
+      return;
+    }
+
+    if (waitingForMic) {
+      if (micPausedRemainingMsRef.current === null) {
+        const elapsed = performance.now() - cardStartedAtRef.current;
+        micPausedRemainingMsRef.current = Math.max(350, beatDurationMs - elapsed);
+      }
+      return;
+    }
+
+    if (micPausedRemainingMsRef.current !== null) {
+      const resumedRemaining = micPausedRemainingMsRef.current;
+      micPausedRemainingMsRef.current = null;
+      const adjustedStart = performance.now() - (beatDurationMs - resumedRemaining);
+      cardStartedAtRef.current = adjustedStart;
+      setCardStartedAt(adjustedStart);
+    }
+  }, [phase, mode, beatDurationMs, waitingForMic, cardSequence]);
+
+  // Endless mode beat timeout & metronome mid-beat pulse (only when timer > 0 and mic is ready)
+  useEffect(() => {
+    if (phase !== 'playing' || mode !== 'endless' || beatDurationMs <= 0 || waitingForMic) return;
 
     const elapsed = performance.now() - cardStartedAt;
     const remaining = Math.max(0, beatDurationMs - elapsed);
@@ -378,7 +416,7 @@ export default function App() {
       if (midTimer !== null) window.clearTimeout(midTimer);
       window.clearTimeout(expireTimer);
     };
-  }, [phase, mode, cardSequence, beatDurationMs, cardStartedAt, registerMiss]);
+  }, [phase, mode, cardSequence, beatDurationMs, cardStartedAt, waitingForMic, registerMiss]);
 
   // Support ?autostart=1 URL parameter for immediate gameplay entry
   useEffect(() => {
@@ -486,6 +524,8 @@ export default function App() {
           onToggleTransliteration={() => setShowTransliteration((v) => !v)}
           micStatus={micStatus}
           micDetail={micDetail}
+          micReady={micReady}
+          waitingForMic={waitingForMic}
           voiceActive={voiceActive}
           lastHeard={lastHeard}
           feedbackState={feedbackState}
