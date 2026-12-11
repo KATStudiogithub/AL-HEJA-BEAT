@@ -322,13 +322,14 @@ export default function App() {
       },
       onTranscript: (alternatives) => {
         if (phaseRef.current !== 'playing' || cardTransitionLockRef.current) return;
-        const primaryDisplay = alternatives[0] ?? '';
-        if (primaryDisplay) {
-          setLastHeard(primaryDisplay);
-        }
+        const arabicAlternatives = alternatives.filter((alt) => /[\u0600-\u06FF]/.test(alt));
+        if (arabicAlternatives.length === 0) return;
+
+        setLastHeard(arabicAlternatives[0]);
+
         const activeCard = currentCardRef.current;
-        for (let idx = 0; idx < alternatives.length; idx++) {
-          const alt = alternatives[idx];
+        for (let idx = 0; idx < arabicAlternatives.length; idx++) {
+          const alt = arabicAlternatives[idx];
           const result = matchTranscriptToCard(alt, activeCard, 'friendly');
           if (result.matched) {
             registerHit(result.matchedToken ?? alt);
@@ -494,7 +495,7 @@ export default function App() {
           muted={muted}
           onToggleMute={() => setMuted((m) => !m)}
           onPause={pauseGame}
-          onManualHit={() => registerHit('Manual Tap')}
+          onManualHit={() => registerHit()}
           onSkipCard={() => dealNextCard(currentCard.id)}
           onListenHint={() => void speakArabicHint(currentCard.ttsText)}
           onRetryMic={() => speechRef.current?.restart()}

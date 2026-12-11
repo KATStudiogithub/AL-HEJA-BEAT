@@ -254,8 +254,6 @@ export class ArabicSpeechController {
   private watchdogTimer: number | null = null;
   private speechFlushTimer: number | null = null;
   private lastStoppedAt = 0;
-  private sawTranscriptInSession = false;
-  private consecutiveEmptySpeechSessions = 0;
   private tracker = new SpeechTranscriptTracker();
   private callbacks: SpeechCallbacks;
 
@@ -289,7 +287,6 @@ export class ArabicSpeechController {
     }
 
     this.shouldListen = true;
-    this.consecutiveEmptySpeechSessions = 0;
     this.clearTimers();
     this.callbacks.onStatusChange('starting');
     this.callbacks.onVoiceActivity?.(false);
@@ -393,15 +390,12 @@ export class ArabicSpeechController {
 
     this.teardownActiveRecognition();
     this.tracker.reset();
-    this.sawTranscriptInSession = false;
 
     const rec = new Ctor();
     rec.lang = this.lang;
     rec.continuous = !isAndroidBrowser();
     rec.interimResults = true;
     rec.maxAlternatives = 3;
-
-    let speechDetectedInSession = false;
 
     rec.onstart = () => {
       if (!this.shouldListen || this.recognition !== rec) return;
@@ -424,7 +418,6 @@ export class ArabicSpeechController {
 
     rec.onspeechstart = () => {
       if (!this.shouldListen || this.recognition !== rec) return;
-      speechDetectedInSession = true;
       this.callbacks.onVoiceActivity?.(true);
 
       // If Chrome hears speech but holds the stream for 1.6s without returning text,
@@ -472,8 +465,6 @@ export class ArabicSpeechController {
       );
 
       if (alternatives.length > 0) {
-        this.sawTranscriptInSession = true;
-        this.consecutiveEmptySpeechSessions = 0;
         this.clearSpeechFlushTimer();
         this.scheduleSilentResultWatchdog();
         this.callbacks.onVoiceActivity?.(false);
@@ -509,8 +500,10 @@ export class ArabicSpeechController {
         return;
       }
 
-      if (err === 'language-not-supported' && this.lang === 'ar-SA') {
-        this.lang = 'ms-MY';
+      if (err === 'language-not-supported') {
+        if (this.lang === 'ar-SA') {
+          this.lang = 'ms-MY';
+        }
         return;
       }
 
@@ -526,16 +519,6 @@ export class ArabicSpeechController {
       }
       this.callbacks.onVoiceActivity?.(false);
       if (!this.shouldListen) return;
-
-      // If voice was heard in 2 consecutive sessions with zero transcripts produced,
-      // automatically switch between ar-SA and ms-MY to match the speaker's accent/engine.
-      if (speechDetectedInSession && !this.sawTranscriptInSession) {
-        this.consecutiveEmptySpeechSessions += 1;
-        if (this.consecutiveEmptySpeechSessions >= 2) {
-          this.consecutiveEmptySpeechSessions = 0;
-          this.lang = this.lang === 'ar-SA' ? 'ms-MY' : 'ar-SA';
-        }
-      }
 
       this.clearTimers();
       const delay = isAndroidBrowser() ? 90 : 140;

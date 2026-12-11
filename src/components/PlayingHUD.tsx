@@ -377,13 +377,16 @@ export const PlayingHUD: React.FC<PlayingHUDProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             {lastHeard && (
               <span
-                className={`font-arabic text-sm font-bold ${
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
                   feedbackState === 'hit'
                     ? 'text-emerald-700 dark:text-emerald-400'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                Heard: {lastHeard}
+                <span>Heard:</span>
+                <span dir="rtl" lang="ar" className="font-arabic text-base font-bold leading-none">
+                  {lastHeard}
+                </span>
               </span>
             )}
             {(micStatus === 'denied' || micStatus === 'error') && (
