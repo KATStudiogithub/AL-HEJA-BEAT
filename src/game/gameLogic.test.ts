@@ -167,11 +167,48 @@ test('SpeechTranscriptTracker prevents double-triggers while recovering from shr
   assert.deepEqual(res.alternatives, ['تا']);
 
   // 4. Merged-prefix case: "با تا" consumed (2 words), then merges into "باتا ثا" (still 2 words!)
-  tracker.markConsumed(2600, 280);
+  tracker.markConsumed(2600, 250);
   res = tracker.extractFreshAlternatives(
     [{ isFinal: false, transcripts: [{ transcript: 'باتا ثا', confidence: 0 }] }],
     0,
     3000
   );
   assert.deepEqual(res.alternatives, ['ثا']);
+
+  // 5. In-place slot replacement on mobile browsers after 450ms ("با" -> "تا")
+  tracker.reset();
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'با', confidence: 0 }] }],
+    0,
+    4000
+  );
+  assert.deepEqual(res.alternatives, ['با']);
+  tracker.markConsumed(4000, 250);
+
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'تا', confidence: 0 }] }],
+    0,
+    4600
+  );
+  assert.deepEqual(res.alternatives, ['تا']);
+
+  // 6. Browser clears results buffer (length shrinks from 2 to 1) -> recovers cleanly
+  tracker.reset();
+  res = tracker.extractFreshAlternatives(
+    [
+      { isFinal: true, transcripts: [{ transcript: 'با', confidence: 0.9 }] },
+      { isFinal: false, transcripts: [{ transcript: 'تا', confidence: 0 }] },
+    ],
+    1,
+    5000
+  );
+  assert.deepEqual(res.alternatives, ['تا']);
+  tracker.markConsumed(5000, 250);
+
+  res = tracker.extractFreshAlternatives(
+    [{ isFinal: false, transcripts: [{ transcript: 'جا', confidence: 0 }] }],
+    0,
+    5400
+  );
+  assert.deepEqual(res.alternatives, ['جا']);
 });

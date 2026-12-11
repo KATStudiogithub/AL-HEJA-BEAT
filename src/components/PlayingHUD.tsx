@@ -31,6 +31,7 @@ interface PlayingHUDProps {
   onToggleTransliteration: () => void;
   micStatus: MicStatus;
   micDetail: string;
+  voiceActive: boolean;
   lastHeard: string;
   feedbackState: 'idle' | 'hit' | 'miss';
   beatPulseKey: number;
@@ -64,6 +65,7 @@ export const PlayingHUD: React.FC<PlayingHUDProps> = ({
   onToggleTransliteration,
   micStatus,
   micDetail,
+  voiceActive,
   lastHeard,
   feedbackState,
   beatPulseKey,
@@ -351,12 +353,19 @@ export const PlayingHUD: React.FC<PlayingHUDProps> = ({
         >
           <div className="flex items-center gap-2 min-w-0">
             {micStatus === 'listening' ? (
-              <Mic className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <Mic
+                className={`h-4 w-4 shrink-0 transition-transform ${
+                  voiceActive
+                    ? 'scale-110 text-emerald-500 animate-pulse'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                }`}
+                aria-hidden="true"
+              />
             ) : (
               <MicOff className="h-4 w-4 shrink-0 text-rose-500" aria-hidden="true" />
             )}
             <span className="truncate font-semibold text-slate-700 dark:text-slate-200">
-              {micStatus === 'listening' && 'Listening...'}
+              {micStatus === 'listening' && (voiceActive ? 'Hearing voice...' : 'Listening...')}
               {micStatus === 'starting' && 'Starting microphone...'}
               {micStatus === 'denied' && 'Mic Blocked — Tap Hit below or allow mic'}
               {micStatus === 'unsupported' && 'Speech API unavailable — Tap Hit below'}

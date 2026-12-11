@@ -75,6 +75,7 @@ export default function App() {
 
   const [micStatus, setMicStatus] = useState<MicStatus>('idle');
   const [micDetail, setMicDetail] = useState('');
+  const [voiceActive, setVoiceActive] = useState(false);
   const [lastHeard, setLastHeard] = useState('');
 
   const deck = useMemo(
@@ -317,6 +318,9 @@ export default function App() {
         setMicStatus(status);
         setMicDetail(detail ?? '');
       },
+      onVoiceActivity: (active) => {
+        setVoiceActive(active);
+      },
       onTranscript: (alternatives) => {
         if (phaseRef.current !== 'playing' || cardTransitionLockRef.current) return;
         const primaryDisplay = alternatives[0] ?? '';
@@ -482,6 +486,7 @@ export default function App() {
           onToggleTransliteration={() => setShowTransliteration((v) => !v)}
           micStatus={micStatus}
           micDetail={micDetail}
+          voiceActive={voiceActive}
           lastHeard={lastHeard}
           feedbackState={feedbackState}
           beatPulseKey={beatPulseKey}
@@ -493,7 +498,7 @@ export default function App() {
           onManualHit={() => registerHit('Manual Tap')}
           onSkipCard={() => dealNextCard(currentCard.id)}
           onListenHint={() => void speakArabicHint(currentCard.ttsText)}
-          onRetryMic={() => speechRef.current?.start()}
+          onRetryMic={() => speechRef.current?.restart()}
         />
       )}
 
